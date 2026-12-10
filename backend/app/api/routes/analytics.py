@@ -1,5 +1,9 @@
-from app.core.storage import read_store
+from datetime import datetime
+
 from fastapi import APIRouter
+
+from app.core.storage import read_store
+from app.core.timestamps import parse_utc_timestamp
 
 
 router = APIRouter()
@@ -9,7 +13,7 @@ router = APIRouter()
 def price_history(crop: str) -> list[dict]:
     rates = [row for row in read_store("market_rates.json") if row.get("crop") == crop]
     rates = [row for row in rates if float(row.get("price_per_quintal", 0)) > 0]
-    rates.sort(key=lambda row: row.get("recorded_at", ""))
+    rates.sort(key=lambda row: parse_utc_timestamp(row.get("recorded_at")) or datetime.min)
     return [{"timestamp": row["recorded_at"], "price": row["price_per_quintal"], "city": row["city"]} for row in rates]
 
 

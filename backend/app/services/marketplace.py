@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from math import ceil
 from uuid import uuid4
 
 from app.core.storage import append_record, read_store, update_record, write_store
+from app.core.timestamps import parse_utc_timestamp
 from app.services.audit import audit_log
 from app.services.commission import calculate_commission
 
@@ -46,16 +47,7 @@ class RateLimitError(ServiceError):
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
-
-
-def _parse_time(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class ListingService:
@@ -72,7 +64,7 @@ class ListingService:
 
         now = _now()
         for listing in read_store("listings.json"):
-            created_at = _parse_time(listing.get("created_at"))
+            created_at = parse_utc_timestamp(listing.get("created_at"))
             if (
                 listing.get("farmer_id") == farmer_id
                 and listing.get("crop_name") == crop_name
@@ -253,9 +245,9 @@ class MarketRateService:
             raise ValidationError("price_per_quintal outlier")
 
         now = _now()
-        at = _parse_time(recorded_at) or now
+        at = parse_utc_timestamp(recorded_at) or now
         for rate in read_store("market_rates.json"):
-            rate_at = _parse_time(rate.get("recorded_at"))
+            rate_at = parse_utc_timestamp(rate.get("recorded_at"))
             if (
                 rate.get("user_id") == user_id
                 and rate.get("crop") == crop
@@ -286,12 +278,11 @@ class MarketRateService:
             rates = [row for row in rates if row.get("crop") == crop]
         if city:
             rates = [row for row in rates if row.get("city") == city]
-        rates.sort(key=lambda row: row.get("recorded_at", ""), reverse=True)
+        dated_rates = [(parse_utc_timestamp(row.get("recorded_at")), row) for row in rates]
+        dated_rates.sort(key=lambda pair: pair[0] or datetime.min, reverse=True)
 
         cutoff = _now() - timedelta(days=7)
-        scoped = [
-            row for row in rates
-            if _parse_time(row.get("recorded_at")) and _parse_time(row.get("recorded_at")) >= cutoff
-        ]
+        scoped = [row for timestamp, row in dated_rates if timestamp is not None and timestamp >= cutoff]
+        rates = [row for _, row in dated_rates]
         average = round(sum(float(row.get("price_per_quintal", 0)) for row in scoped) / len(scoped), 2) if scoped else 0.0
         return {"items": rates, "average_price_per_quintal": average}
